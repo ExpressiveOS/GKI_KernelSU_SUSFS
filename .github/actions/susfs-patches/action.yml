@@ -155,6 +155,13 @@ runs:
           # ND_FLAGS_LOOKUP_LAST (0x2000000) collides with
           # LOOKUP_NO_MAGICLINKS (BIT(25)) and breaks procfs magic links.
           patch -p1 < "$fixdir/6.18_fix_nd_flags.patch"
+        elif [ "${{ inputs.version }}" = "android16-6.12" ]; then
+          # Sublevels below 6.12.92 (e.g. 6.12.81 / 2026-06) predate the
+          # show_smaps_rollup refactor, so plain `patch` rejects hunks #5-#6
+          # of fs/proc/task_mmu.c. Adapt the patch for the source shape first
+          # using WildKernels' apply_susfs_compat.py (restored from r23 / PR #342).
+          python3 "${{ github.workspace }}/.github/scripts/apply_susfs_compat.py" \
+            "$PWD" "50_add_susfs_in_gki-${{ inputs.version }}.patch"
         else
           # Deliberately no --forward (PR #342 uses --batch --forward here):
           # a reversed/already-applied hunk must fail loudly, not be skipped.
