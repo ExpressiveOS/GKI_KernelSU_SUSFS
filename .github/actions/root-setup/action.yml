@@ -121,8 +121,13 @@ runs:
         base_commit="$(git -C "$directory" merge-base HEAD "refs/remotes/origin/${upstream_branch}" 2>/dev/null || echo "$actual_commit")"
         ksu_count="$(git -C "$directory" rev-list --count "$base_commit")"
         ksu_tag="$(git -C "$directory" describe --tags --abbrev=0 "$base_commit" 2>/dev/null || echo unknown)"
-        ksu_version=$((30000 + ksu_count))
-        echo "[+] KSU version: ${ksu_version} (30000 + ${ksu_count} commits at ${base_commit:0:12}, upstream ${upstream_branch})"
+        ksu_short_sha="$(git -C "$directory" rev-parse --short=8 HEAD)"
+        if [ "$flavor" = "bakasu" ]; then
+          ksu_version=$((30000 + ksu_count + 700))
+        else
+          ksu_version=$((30000 + ksu_count))
+        fi
+        echo "[+] KSU version: ${ksu_version} (count=${ksu_count} at ${base_commit:0:12}, upstream ${upstream_branch})"
         echo "ROOT_BASE_COMMIT=$base_commit" >> "$GITHUB_ENV"
         echo "ROOT_VERSION_CODE=$ksu_version" >> "$GITHUB_ENV"
         # Only override files that carry the git-derived heuristic; other root
@@ -138,6 +143,24 @@ runs:
             echo "KSU_VERSION_TAG := \"$ksu_tag\""
           } >> "$kbuild"
           echo "[+] pinned KSU_VERSION=${ksu_version} / tag ${ksu_tag} in $kbuild"
+        elif [ "$flavor" = "bakasu" ] && [ -f "$kbuild" ]; then
+          KSU_COUNT="$ksu_count" KSU_VER="$ksu_version" KSU_TAG="$ksu_tag" KSU_SHA="$ksu_short_sha" KSU_BR="$upstream_branch" \
+          python3 - "$kbuild" <<'PY'
+        import os, re, sys
+        p = sys.argv[1]
+        s = open(p, encoding="utf-8").read()
+        s = re.sub(r'^\$\(shell cd \$\(KSU_SRC\); \[ -f \.\./\.git/shallow \].*\)\n', '', s, flags=re.M)
+        s, n1 = re.subn(r'^KSU_LOCAL_VERSION\s*:=\s*.*$', f'KSU_LOCAL_VERSION := {os.environ["KSU_COUNT"]}', s, count=1, flags=re.M)
+        s, n2 = re.subn(r'^KSU_VERSION\s*:=\s*.*$', f'KSU_VERSION := {os.environ["KSU_VER"]}', s, count=1, flags=re.M)
+        s, n3 = re.subn(r'^KSU_TAG_NAME\s*:=\s*.*$', f'KSU_TAG_NAME := {os.environ["KSU_TAG"]}', s, count=1, flags=re.M)
+        s, n4 = re.subn(r'^KSU_COMMIT_SHA\s*:=\s*.*$', f'KSU_COMMIT_SHA := {os.environ["KSU_SHA"]}', s, count=1, flags=re.M)
+        s = re.sub(r'^ifneq \(\$\(shell cd \$\(KSU_SRC\); \$\(GIT_BIN\) diff-index.*\nKSU_COMMIT_SHA\s*:=\s*\$\(KSU_COMMIT_SHA\)-dirty\nendif\n', '', s, flags=re.M)
+        s, n5 = re.subn(r'^KSU_BRANCH_NAME\s*:=\s*.*$', f'KSU_BRANCH_NAME := {os.environ["KSU_BR"]}', s, count=1, flags=re.M)
+        if (n1, n2, n3, n4, n5) != (1, 1, 1, 1, 1):
+            sys.exit(f"ERROR: BakaSU Kbuild version pin anchors mismatched: {(n1, n2, n3, n4, n5)}")
+        open(p, "w", encoding="utf-8").write(s)
+        PY
+          echo "[+] pinned BakaSU KSU_VERSION=${ksu_version} (${ksu_tag}-${ksu_short_sha}) in $kbuild"
         fi
         if [ ! -f "$directory/kernel/Kconfig" ] || [ ! -f "$directory/kernel/Makefile" ]; then
           echo "Selected root checkout does not contain a kernel integration." >&2
